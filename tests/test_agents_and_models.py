@@ -339,3 +339,43 @@ async def test_plan_work_review_revise_terminates_and_is_reproducible():
     assert outcome.get("finished") is True
     assert outcome.get("revisions") == 1
     assert outcome.visits["work"] == 2
+
+
+def test_task_ids_are_content_derived_not_random():
+    """Regression: a uuid here put randomness into run state, making two
+    identical runs produce different state."""
+    from orchestrator.types import Task
+
+    a = Task.create("investigate the outage", kind="research")
+    b = Task.create("investigate the outage", kind="research")
+    assert a.task_id == b.task_id
+    assert a.task_id.startswith("task_")
+
+
+def test_position_keeps_duplicate_descriptions_distinct():
+    from orchestrator.types import Task
+
+    first = Task.create("same text", index=0)
+    second = Task.create("same text", index=1)
+    assert first.task_id != second.task_id
+
+
+def test_a_different_kind_gives_a_different_id():
+    from orchestrator.types import Task
+
+    assert Task.create("x", kind="research").task_id != Task.create("x", kind="write").task_id
+
+
+def test_a_task_round_trips_with_its_id_intact():
+    from orchestrator.types import Task
+
+    original = Task.create("do the thing", index=2, kind="write")
+    assert Task.from_dict(original.as_dict()).task_id == original.task_id
+
+
+def test_rehydrating_a_task_without_an_id_derives_one_deterministically():
+    from orchestrator.types import Task
+
+    a = Task.from_dict({"description": "no id here", "kind": "research"})
+    b = Task.from_dict({"description": "no id here", "kind": "research"})
+    assert a.task_id == b.task_id

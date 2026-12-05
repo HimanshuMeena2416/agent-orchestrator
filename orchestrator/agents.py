@@ -140,14 +140,18 @@ def _coerce_tasks(parsed: Any, limit: int) -> list[Task]:
         return []
 
     tasks: list[Task] = []
-    for item in raw[:limit]:
+    for index, item in enumerate(raw[:limit]):
         if isinstance(item, str) and item.strip():
-            tasks.append(Task.create(item.strip()))
+            tasks.append(Task.create(item.strip(), index=index))
         elif isinstance(item, dict):
             description = str(item.get("description") or item.get("task") or "").strip()
             if description:
                 tasks.append(
-                    Task.create(description, kind=str(item.get("kind", "generic")))
+                    Task.create(
+                        description,
+                        index=index,
+                        kind=str(item.get("kind", "generic")),
+                    )
                 )
     return tasks
 

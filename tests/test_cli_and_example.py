@@ -77,11 +77,37 @@ async def test_resuming_with_hold_does_not_publish():
 
 
 async def test_the_run_is_reproducible():
+    """Compares the WHOLE state, not a few keys.
+
+    The weaker version of this test passed while run state still contained
+    random uuid task ids, and CI's determinism job -- which diffs everything --
+    was what caught it. A guarantee is only tested if the test is as strict as
+    the guarantee.
+    """
+
+    async def once():
+        r = runner()
+        paused = await r.run(GOAL, reducers={"findings": "append"})
+        final = await r.resume(paused.resume_token, "post")
+        return final
+
+    first, second = await once(), await once()
+    assert first.state == second.state
+    assert first.steps == second.steps
+    assert first.visits == second.visits
+    assert [(r.node, r.status, r.writes) for r in first.history] == [
+        (r.node, r.status, r.writes) for r in second.history
+    ]
+
+
+async def test_nothing_in_run_state_is_random():
+    """Specifically: task ids are content-derived, not uuids."""
     first = await runner().run(GOAL, reducers={"findings": "append"})
     second = await runner().run(GOAL, reducers={"findings": "append"})
-    assert first.get("findings") == second.get("findings")
-    assert first.get("summary") == second.get("summary")
-    assert first.steps == second.steps
+    ids_a = [t["task_id"] for t in first.get("tasks")]
+    ids_b = [t["task_id"] for t in second.get("tasks")]
+    assert ids_a == ids_b
+    assert len(set(ids_a)) == len(ids_a)  # still unique within a plan
 
 
 async def test_the_trace_shows_nodes_and_tool_calls():

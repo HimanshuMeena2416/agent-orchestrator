@@ -16,6 +16,7 @@ Two decisions shape everything else:
 
 from __future__ import annotations
 
+import hashlib
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -24,7 +25,24 @@ from typing import Any
 
 
 def new_id(prefix: str) -> str:
+    """A random id, for per-execution identifiers only: runs, spans, tokens.
+
+    Never for anything that ends up in run **state**. A random id there makes
+    two otherwise identical runs produce different state -- which is exactly
+    the property this runtime claims to have.
+    """
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def stable_id(prefix: str, *parts: object) -> str:
+    """A content-derived id: same inputs, same id, on any machine.
+
+    Used for anything stored in state. It also makes re-planning idempotent --
+    the same plan yields the same task ids, so a replan can be diffed against
+    the previous one instead of looking entirely new.
+    """
+    blob = "\x1f".join(str(part) for part in parts)
+    return f"{prefix}_{hashlib.sha256(blob.encode('utf-8')).hexdigest()[:12]}"
 
 
 class RunStatus(StrEnum):
@@ -234,8 +252,23 @@ class Task:
     depends_on: tuple[str, ...] = ()
 
     @classmethod
-    def create(cls, description: str, **kwargs: Any) -> Task:
-        return cls(task_id=new_id("task"), description=description, **kwargs)
+    def create(cls, description: str, *, index: int = 0, **kwargs: Any) -> Task:
+        """Build a task with a **content-derived** id.
+
+        ``index`` disambiguates two tasks in one plan that share a
+        description. A random id here was a real bug: it put a fresh uuid into
+        run state, so running the same workflow twice produced different state
+        and the determinism guarantee was false in precisely the place it was
+        advertised. CI caught it; the local suite had not been comparing full
+        state.
+        """
+        return cls(
+            task_id=stable_id(
+                "task", index, kwargs.get("kind", "generic"), description
+            ),
+            description=description,
+            **kwargs,
+        )
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -249,7 +282,8 @@ class Task:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Task:
         return cls(
-            task_id=data.get("task_id") or new_id("task"),
+            task_id=data.get("task_id")
+            or stable_id("task", 0, data.get("kind", "generic"), data["description"]),
             description=data["description"],
             kind=data.get("kind", "generic"),
             inputs=data.get("inputs") or {},
@@ -271,4 +305,5 @@ __all__ = [
     "Usage",
     "new_id",
     "now_ms",
+    "stable_id",
 ]

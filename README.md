@@ -11,7 +11,7 @@ tools an agent cannot exceed its permissions with, and a trace you can read.
 ```bash
 python -m pip install -e '.[dev]'
 make run     # the full workflow, offline, no API key
-make test    # 196 tests, 95% coverage
+make test    # 202 tests, 95% coverage
 ```
 
 The runtime has **no dependencies**. Graph, scheduler, state, budgets, schema
@@ -258,7 +258,7 @@ objects out of the blackboard.
 ## Tests
 
 ```bash
-make test     # 196 tests, offline, ~0.5s
+make test     # 202 tests, offline, ~0.5s
 make cover    # 95% line coverage
 make lint
 ```
@@ -268,6 +268,14 @@ CI runs three jobs beyond the suite:
 - **determinism** — the same workflow twice, asserting the state, step count,
   visits and per-step writes are identical. The README's central claim is a
   test, not a sentence.
+
+  This job earned its place on the first push: it failed. Run state still
+  contained `uuid4` task ids, so two identical runs differed — the guarantee
+  was false in exactly the place it was advertised. Task ids are now derived
+  from their content and position (`stable_id`), which also makes re-planning
+  idempotent. The local test had been comparing a few keys rather than the
+  whole state; it now compares everything, because a guarantee is only tested
+  if the test is as strict as the guarantee.
 - **no-dependencies** — installs with no extras and asserts nothing
   third-party is present, then runs a real workflow.
 - the **example workflow** itself, which is part of the test suite rather than
