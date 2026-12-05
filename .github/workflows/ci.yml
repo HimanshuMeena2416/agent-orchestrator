@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -e '.[dev]'
+
+      - name: Lint
+        run: python -m ruff check orchestrator tests examples
+
+      - name: Test
+        run: python -m pytest --cov=orchestrator --cov-report=term-missing
+
+      - name: Example workflow
+        run: python examples/research_workflow.py
+
+  determinism:
+    # The central claim is that a parallel run is reproducible. Assert it
+    # rather than hoping: run the same workflow twice and diff the result.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: The same workflow twice must produce identical state
+        run: |
+          python - <<'PY'
+          import asyncio, json
+          from examples.research_workflow import GOAL, build_runner
+
+          async def once():
+              runner = build_runner()
+              paused = await runner.run({"goal": GOAL}, reducers={"findings": "append"})
+              final = await runner.resume(paused.resume_token, "post")
+              return {
+                  "state": final.state,
+                  "steps": final.steps,
+                  "visits": final.visits,
+                  "history": [(r.node, r.status, r.writes) for r in final.history],
+              }
+
+          a, b = asyncio.run(once()), asyncio.run(once())
+          if a != b:
+              print(json.dumps(a, indent=2, default=str))
+              print(json.dumps(b, indent=2, default=str))
+              raise SystemExit("two identical runs diverged")
+          print(f"deterministic: {a['steps']} steps, visits {a['visits']}")
+          PY
+
+  no-dependencies:
+    # The runtime claims to be dependency-free. Install with no extras and run
+    # a real workflow; if an import creeps in, this catches it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - run: python -m pip list --format=freeze | grep -vE '^(agent-orchestrator|pip|setuptools|wheel)' | tee /tmp/installed
+      - name: Nothing beyond the standard library should be needed
+        run: |
+          test ! -s /tmp/installed || (cat /tmp/installed && exit 1)
+          python examples/research_workflow.py > /dev/null
+          echo "ran with zero third-party packages"
